@@ -321,6 +321,105 @@ local function run()
     add("Script instances scanned=" .. tostring(scriptCount)
         .. " | keyword matches listed=" .. tostring(scriptMatches), true)
 
+
+    section("FOCUSED DATA MODULE STRUCTURE - NO REQUIRE")
+    local targets = {
+        "BeeStats",
+        "HCCellTypes",
+        "ClientStatCache",
+        "PlayerStatsCodec",
+        "ClientStatTools",
+        "StatTools",
+        "BeeAbilityDefs",
+        "BeeTypes"
+    }
+    for _, moduleName in ipairs(targets) do
+        local module = ReplicatedStorage:FindFirstChild(moduleName)
+        if module then
+            local children = module:GetChildren()
+            add("MODULE: " .. pathOf(module) .. " <" .. module.ClassName
+                .. "> | direct children=" .. tostring(#children), true)
+            for _, child in ipairs(children) do
+                local val = valueOf(child)
+                add("  NODE: " .. child.Name .. " <" .. child.ClassName .. ">"
+                    .. (val ~= nil and (" = " .. val) or ""), true)
+                if child:IsA("Folder") then
+                    local grandchildren = child:GetChildren()
+                    add("    FOLDER CHILDREN=" .. tostring(#grandchildren), true)
+                    for index = 1, math.min(12, #grandchildren) do
+                        local sub = grandchildren[index]
+                        local subVal = valueOf(sub)
+                        add("      " .. sub.Name .. " <" .. sub.ClassName .. ">"
+                            .. (subVal ~= nil and (" = " .. subVal) or ""), true)
+                    end
+                end
+            end
+        else
+            add("MODULE MISSING: ReplicatedStorage." .. moduleName, true)
+        end
+    end
+
+    local beeStats = ReplicatedStorage:FindFirstChild("BeeStats")
+    if beeStats then
+        for _, childName in ipairs({"BeeMutations", "BeeStatMods"}) do
+            local child = beeStats:FindFirstChild(childName)
+            if child then
+                add("SUBMODULE: " .. pathOf(child) .. " <" .. child.ClassName
+                    .. "> | direct children=" .. tostring(#child:GetChildren()), true)
+                for _, node in ipairs(child:GetChildren()) do
+                    local val = valueOf(node)
+                    add("  NODE: " .. node.Name .. " <" .. node.ClassName .. ">"
+                        .. (val ~= nil and (" = " .. val) or ""), true)
+                end
+            end
+        end
+    end
+
+    section("PLAYER DATA TREE - TARGETED")
+    if player then
+        for _, folderName in ipairs({"CoreStats", "Data", "PlayerData", "Stats"}) do
+            local folder = player:FindFirstChild(folderName)
+            if folder then
+                add("PLAYER NODE: " .. pathOf(folder) .. " <" .. folder.ClassName
+                    .. "> | children=" .. tostring(#folder:GetChildren()), true)
+                for _, child in ipairs(folder:GetChildren()) do
+                    local val = valueOf(child)
+                    add("  PLAYER DATA: " .. child.Name .. " <" .. child.ClassName .. ">"
+                        .. (val ~= nil and (" = " .. val) or ""), true)
+                end
+            end
+        end
+    end
+
+    section("RELEVANT REMOTE INDEX")
+    local remoteCount, remoteShown = 0, 0
+    local remoteRoots = {ReplicatedStorage}
+    for _, root in ipairs(remoteRoots) do
+        local okDesc, descendants = pcall(function() return root:GetDescendants() end)
+        if okDesc then
+            for _, obj in ipairs(descendants) do
+                if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction")
+                    or obj:IsA("UnreliableRemoteEvent") then
+                    remoteCount = remoteCount + 1
+                    local lowerName = string.lower(obj.Name)
+                    local relevant = false
+                    for _, keyword in ipairs({"bee", "hive", "stat", "data", "cell", "equip"}) do
+                        if string.find(lowerName, keyword, 1, true) then
+                            relevant = true
+                            break
+                        end
+                    end
+                    if relevant and remoteShown < 100 then
+                        remoteShown = remoteShown + 1
+                        add("REMOTE: " .. pathOf(obj) .. " <" .. obj.ClassName .. ">", true)
+                    end
+                end
+            end
+        end
+    end
+    add("Total ReplicatedStorage remotes=" .. tostring(remoteCount)
+        .. " | relevant listed=" .. tostring(remoteShown), true)
+
     section("BEETYPES VISUAL METADATA")
     local beeTypes = ReplicatedStorage:FindFirstChild("BeeTypes")
     if beeTypes then
