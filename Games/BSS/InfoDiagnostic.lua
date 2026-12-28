@@ -231,6 +231,96 @@ local function run()
         add("Assigned hive Cells folder unavailable", true)
     end
 
+
+    section("HIVE COMPARISON - HIVE1 TO HIVE6")
+    local allHives = Workspace:FindFirstChild("Honeycombs")
+    if allHives then
+        for hiveIndex = 1, 6 do
+            local model = allHives:FindFirstChild("Hive" .. hiveIndex)
+            if model then
+                local folder = model:FindFirstChild("Cells")
+                local counts, hiveIDs, beequipCounts = {}, {}, {}
+                local locked, occupied, total = 0, 0, 0
+                if folder then
+                    local cells = folder:GetChildren()
+                    total = #cells
+                    for _, cell in ipairs(cells) do
+                        local cellType = cell:FindFirstChild("CellType")
+                        local lockValue = cell:FindFirstChild("CellLocked")
+                        local idValue = cell:FindFirstChild("HiveID")
+                        local beequipValue = cell:FindFirstChild("BeequipType")
+                        local beeRef = cell:FindFirstChild("Bee")
+                        local typeName = cellType and tostring(cellType.Value) or "MISSING"
+                        counts[typeName] = (counts[typeName] or 0) + 1
+                        if lockValue and lockValue.Value == true then locked = locked + 1 end
+                        if idValue then
+                            local id = tostring(idValue.Value)
+                            hiveIDs[id] = (hiveIDs[id] or 0) + 1
+                        end
+                        if beequipValue then
+                            local bt = tostring(beequipValue.Value)
+                            beequipCounts[bt] = (beequipCounts[bt] or 0) + 1
+                        end
+                        if beeRef and beeRef:IsA("ObjectValue") and beeRef.Value then
+                            occupied = occupied + 1
+                        end
+                    end
+                end
+                add("HIVE" .. hiveIndex .. ": cells=" .. tostring(total)
+                    .. " | occupied=" .. tostring(occupied)
+                    .. " | locked=" .. tostring(locked), true)
+                for name, count in pairs(counts) do
+                    add("  CELLTYPE " .. name .. " x" .. tostring(count), true)
+                end
+                for name, count in pairs(hiveIDs) do
+                    add("  HIVEID " .. name .. " x" .. tostring(count), true)
+                end
+                for name, count in pairs(beequipCounts) do
+                    if name ~= "None" then
+                        add("  BEEQUIP " .. name .. " x" .. tostring(count), true)
+                    end
+                end
+            end
+        end
+    else
+        add("Workspace.Honeycombs missing", true)
+    end
+
+    section("BEE / HIVE / STATS SCRIPT INDEX")
+    local scriptMatches, scriptCount = 0, 0
+    local keywords = {"bee", "hive", "stat", "data", "cache", "cell", "inventory", "equip"}
+    local roots = {
+        {name = "ReplicatedStorage", object = ReplicatedStorage},
+        {name = "PlayerScripts", object = player and player:FindFirstChild("PlayerScripts")}
+    }
+    for _, rootInfo in ipairs(roots) do
+        local root = rootInfo.object
+        if root then
+            local okDesc, descendants = pcall(function() return root:GetDescendants() end)
+            if okDesc then
+                for _, obj in ipairs(descendants) do
+                    if obj:IsA("ModuleScript") or obj:IsA("LocalScript") or obj:IsA("Script") then
+                        scriptCount = scriptCount + 1
+                        local lowerName = string.lower(obj.Name)
+                        local matched = false
+                        for _, keyword in ipairs(keywords) do
+                            if string.find(lowerName, keyword, 1, true) then
+                                matched = true
+                                break
+                            end
+                        end
+                        if matched and scriptMatches < 100 then
+                            scriptMatches = scriptMatches + 1
+                            add("SCRIPT: " .. pathOf(obj) .. " <" .. obj.ClassName .. ">", true)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    add("Script instances scanned=" .. tostring(scriptCount)
+        .. " | keyword matches listed=" .. tostring(scriptMatches), true)
+
     section("BEETYPES VISUAL METADATA")
     local beeTypes = ReplicatedStorage:FindFirstChild("BeeTypes")
     if beeTypes then
