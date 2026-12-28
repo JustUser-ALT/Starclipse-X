@@ -1,139 +1,122 @@
--- Starclipse X | BSS | focused data locator v3
--- Read-only scan. No require(), remote calls, or game mutations.
--- Clipboard output is capped to 145 lines.
+-- Starclipse X | BSS | player data structure probe v4
+-- Read-only. No require(), remotes, or game mutations. Clipboard <=145 lines.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local ENV = (getgenv and getgenv()) or _G
+local OUT, LIMIT = {}, 145
 
-local OUT, MAX_LINES = {}, 145
 local function add(s)
-    if #OUT < MAX_LINES then
+    if #OUT < LIMIT then
         OUT[#OUT + 1] = tostring(s)
         pcall(print, tostring(s))
     end
 end
 
-local function safeFullName(obj)
-    local ok, result = pcall(function() return obj:GetFullName() end)
-    return ok and result or obj.Name
+local function full(obj)
+    local ok, value = pcall(function() return obj:GetFullName() end)
+    return ok and value or obj.Name
 end
 
-local function valueText(obj)
-    local ok, value = pcall(function()
+local function value(obj)
+    local ok, v = pcall(function()
         if obj:IsA("ValueBase") then return obj.Value end
         return nil
     end)
-    if not ok or value == nil then return nil end
-    if typeof(value) == "Instance" then
-        return value and safeFullName(value) or "nil"
-    end
-    return tostring(value)
+    if not ok or v == nil then return nil end
+    if typeof(v) == "Instance" then return v and full(v) or "nil" end
+    return tostring(v)
 end
 
-local function attrsText(obj)
-    local ok, attrs = pcall(function() return obj:GetAttributes() end)
-    if not ok then return end
-    for key, value in pairs(attrs) do
-        add("  ATTR " .. tostring(key) .. "=" .. tostring(value))
-    end
-end
-
-local terms = {
-    "bee", "hive", "level", "mutation", "gifted", "rarity", "type",
-    "stat", "data", "inventory", "equip", "honeycomb", "pollen"
-}
-
-local function relevantName(name)
-    local lower = string.lower(name)
-    for _, term in ipairs(terms) do
-        if string.find(lower, term, 1, true) then return true end
-    end
-    return false
-end
-
-local function scanRoot(root, label, budget)
-    if not root then
-        add("ROOT MISSING: " .. label)
-        return
-    end
-    local ok, descendants = pcall(function() return root:GetDescendants() end)
-    if not ok then
-        add("ROOT SCAN FAILED: " .. label)
-        return
-    end
-    local hits, checked = 0, 0
-    for _, obj in ipairs(descendants) do
-        checked = checked + 1
-        local class = obj.ClassName
-        local match = relevantName(obj.Name)
-        if obj:IsA("ValueBase") and match then
-            local val = valueText(obj)
-            add("MATCH [" .. label .. "] " .. safeFullName(obj) ..
-                " <" .. class .. ">" .. (val and (" = " .. val) or ""))
-            attrsText(obj)
-            hits = hits + 1
-        elseif (obj:IsA("Folder") or obj:IsA("Model")) and match then
-            add("CONTAINER [" .. label .. "] " .. safeFullName(obj) ..
-                " <" .. class .. "> children=" .. tostring(#obj:GetChildren()))
-            attrsText(obj)
-            hits = hits + 1
-        elseif obj:IsA("ObjectValue") and match then
-            local val = valueText(obj)
-            add("OBJECT REF [" .. label .. "] " .. safeFullName(obj) ..
-                " -> " .. tostring(val))
-            hits = hits + 1
+local function attrs(obj, prefix)
+    local ok, data = pcall(function() return obj:GetAttributes() end)
+    if ok then
+        for k, v in pairs(data) do
+            add(prefix .. "ATTR " .. tostring(k) .. "=" .. tostring(v))
         end
-        if hits >= budget or #OUT >= MAX_LINES - 3 then break end
     end
-    add("SCAN " .. label .. ": descendants=" .. tostring(checked) ..
-        " | matches=" .. tostring(hits))
+end
+
+local function describe(obj, prefix)
+    local line = prefix .. obj.Name .. " <" .. obj.ClassName .. ">"
+    local v = value(obj)
+    if v ~= nil then line = line .. " = " .. v end
+    if obj:IsA("ObjectValue") then
+        local ok, target = pcall(function() return obj.Value end)
+        if ok then line = line .. " -> " .. (target and full(target) or "nil") end
+    end
+    add(line)
+    attrs(obj, prefix .. "  ")
+end
+
+local function dumpDirect(root, label, maxChildren, recursiveValues)
+    if not root then add("MISSING " .. label) return end
+    add("-- " .. label .. " [" .. full(root) .. "]")
+    attrs(root, "  ")
+    local children = root:GetChildren()
+    add("DIRECT CHILDREN=" .. tostring(#children))
+    for i = 1, math.min(#children, maxChildren) do
+        local child = children[i]
+        describe(child, "  ")
+        if recursiveValues and (child:IsA("Folder") or child:IsA("Configuration")) then
+            local nested = child:GetDescendants()
+            local count = 0
+            for _, node in ipairs(nested) do
+                if node:IsA("ValueBase") or node:IsA("Folder") or node:IsA("Configuration") then
+                    describe(node, "    ")
+                    count = count + 1
+                    if count >= 18 then break end
+                end
+            end
+        end
+    end
 end
 
 local player = Players.LocalPlayer
-add("STARCLIPSE BSS DATA LOCATOR v3")
+add("STARCLIPSE BSS PLAYER DATA PROBE v4")
 add("PlaceId=" .. tostring(game.PlaceId) .. " | Player=" .. tostring(player and player.Name))
+
+if player then
+    dumpDirect(player, "PLAYER TOP LEVEL", 45, false)
+    dumpDirect(player:FindFirstChild("TradeLists"), "TRADELISTS", 35, true)
+    dumpDirect(player:FindFirstChild("CoreStats"), "CORESTATS", 25, true)
+    dumpDirect(player:FindFirstChild("PlayerGui"), "PLAYERGUI TOP LEVEL", 25, false)
+    dumpDirect(player:FindFirstChild("Backpack"), "BACKPACK", 20, true)
+    dumpDirect(player:FindFirstChild("StarterGear"), "STARTERGEAR", 20, true)
+end
 
 local hiveRef = player and player:FindFirstChild("Honeycomb")
 local hive
-if hiveRef and hiveRef:IsA("ObjectValue") then
-    pcall(function() hive = hiveRef.Value end)
-end
-add("AssignedHive=" .. (hive and safeFullName(hive) or "nil"))
+if hiveRef and hiveRef:IsA("ObjectValue") then pcall(function() hive = hiveRef.Value end) end
+dumpDirect(hive, "ASSIGNED HIVE", 30, false)
+local cells = hive and hive:FindFirstChild("Cells")
+local cell = cells and cells:FindFirstChild("C1,1")
+dumpDirect(cell, "BASIC BEE CELL C1,1", 30, true)
 
-local core = player and player:FindFirstChild("CoreStats")
-local honey = core and core:FindFirstChild("Honey")
-add("Honey=" .. (honey and tostring(honey.Value) or "missing"))
-
-add("-- PLAYER TREE")
-scanRoot(player, "PLAYER", 55)
-
-local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
-add("-- PLAYER GUI TREE")
-scanRoot(playerGui, "PLAYERGUI", 25)
-
-add("-- REPLICATED STORAGE TREE")
-scanRoot(ReplicatedStorage, "REPLICATED", 45)
-
-add("-- ASSIGNED HIVE TREE")
-scanRoot(hive, "HIVE", 35)
-
-add("-- WORKSPACE BEE / DATA TREE")
-scanRoot(Workspace, "WORKSPACE", 35)
-
-add("-- REPLICATED STORAGE TOP LEVEL")
-for _, child in ipairs(ReplicatedStorage:GetChildren()) do
-    add("RS CHILD " .. child.Name .. " <" .. child.ClassName ..
-        "> children=" .. tostring(#child:GetChildren()))
+add("-- REPLICATED STORAGE DATA-LIKE TOP LEVEL")
+local terms = {"bee", "stat", "player", "data", "cache", "codec", "inventory", "hive"}
+for _, obj in ipairs(ReplicatedStorage:GetChildren()) do
+    local name = string.lower(obj.Name)
+    local match = false
+    for _, term in ipairs(terms) do
+        if string.find(name, term, 1, true) then match = true break end
+    end
+    if match then
+        add("RS " .. full(obj) .. " <" .. obj.ClassName ..
+            "> children=" .. tostring(#obj:GetChildren()))
+        for _, child in ipairs(obj:GetChildren()) do
+            describe(child, "  ")
+        end
+    end
 end
 
-add("-- END | lines=" .. tostring(#OUT))
+add("-- PLAYER ATTRIBUTES / END")
+attrs(player, "PLAYER ")
+add("END | lines=" .. tostring(#OUT))
 local output = table.concat(OUT, "\n")
 local copied = false
 for _, fn in pairs({ENV.setclipboard, ENV.toclipboard, setclipboard, toclipboard}) do
-    if type(fn) == "function" then
-        if pcall(fn, output) then copied = true break end
-    end
+    if type(fn) == "function" and pcall(fn, output) then copied = true break end
 end
 add(copied and "[Starclipse] Report copied." or "[Starclipse] Clipboard unavailable.")
