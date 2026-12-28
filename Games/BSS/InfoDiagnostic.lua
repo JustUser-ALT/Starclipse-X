@@ -1,206 +1,188 @@
--- Starclipse X | Bee Swarm Simulator | Info diagnostics
--- Single-file diagnostic. Captures runtime errors and copies the full report when possible.
+-- Starclipse X | Bee Swarm Simulator | compact Info diagnostics
+-- Clipboard receives a short summary. Full scan is saved as a TXT file when writefile is available.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
-local HttpService = game:GetService("HttpService")
 local LogService = game:GetService("LogService")
 
 local ENV = (getgenv and getgenv()) or _G
-local REPORT = {}
-local MAX_LINES = 1800
-local MAX_DEPTH = 5
-local MAX_CHILDREN = 250
+local FULL, SUMMARY = {}, {}
+local MAX_FULL_LINES, MAX_SUMMARY_LINES = 1600, 140
+local MAX_CHILDREN = 220
+local MAX_VALUE_MATCHES = 100
 
-local function push(value)
-    local s = tostring(value)
-    if #REPORT < MAX_LINES then
-        REPORT[#REPORT + 1] = s
+local function add(line, important)
+    line = tostring(line)
+    if #FULL < MAX_FULL_LINES then FULL[#FULL + 1] = line end
+    if important and #SUMMARY < MAX_SUMMARY_LINES then
+        SUMMARY[#SUMMARY + 1] = line
     end
-    pcall(print, s)
+    pcall(print, line)
 end
 
-local function safePath(obj)
-    local ok, result = pcall(function() return obj:GetFullName() end)
-    return ok and result or tostring(obj)
+local function pathOf(obj)
+    local ok, value = pcall(function() return obj:GetFullName() end)
+    return ok and value or tostring(obj)
 end
 
-local function safeValue(obj)
+local function valueOf(obj)
     local ok, value = pcall(function()
         if obj:IsA("ValueBase") then return tostring(obj.Value) end
-        if obj:IsA("StringValue") then return obj.Value end
         return nil
     end)
     return ok and value or nil
 end
 
-local function copyReport(reason)
-    local body = table.concat(REPORT, "\n")
-    body = body .. "\n\n[REPORT END] " .. tostring(reason or "finished")
-    local copied, copyError = false, nil
-
-    local setters = { ENV.setclipboard, ENV.toclipboard, setclipboard, toclipboard }
-    for _, fn in pairs(setters) do
-        if type(fn) == "function" then
-            local ok = pcall(fn, body)
-            if ok then copied = true break end
-        end
-    end
-
-    if not copied then
-        copyError = "Clipboard API unavailable or rejected the report"
-        pcall(function()
-            if type(ENV.writefile) == "function" then
-                ENV.writefile("Starclipse_BSS_Diagnostic.txt", body)
-                copyError = "Saved to Starclipse_BSS_Diagnostic.txt (clipboard unavailable)"
-            end
-        end)
-    end
-    pcall(print, "[Starclipse BSS] " .. (copied and "FULL REPORT COPIED" or copyError))
-    return copied
-end
-
 local function section(name)
-    push("")
-    push("========== " .. name .. " ==========")
+    add("\n========== " .. name .. " ==========", true)
 end
 
-local function inspectTree(root, maxDepth, filter)
-    if not root then push("[missing root]") return end
-    local count = 0
+local function inspectTree(root, maxDepth, filter, label)
+    if not root then add(label .. ": root missing", true) return end
+    local visited, matches = 0, 0
     local function walk(node, depth)
-        if count >= MAX_CHILDREN then return end
+        if visited >= MAX_CHILDREN then return end
         local ok, children = pcall(function() return node:GetChildren() end)
         if not ok then return end
         for _, child in ipairs(children) do
-            if count >= MAX_CHILDREN then break end
-            count = count + 1
-            local name = child.Name
-            local class = child.ClassName
-            local match = not filter or filter(string.lower(name), string.lower(class), child)
-            if match then
-                local val = safeValue(child)
-                push(string.rep("  ", depth) .. child.Name .. " <" .. class .. ">" ..
-                    (val ~= nil and (" = " .. tostring(val)) or "") ..
-                    " | " .. safePath(child))
+            if visited >= MAX_CHILDREN then break end
+            visited = visited + 1
+            local name, class = string.lower(child.Name), child.ClassName
+            local matched = false
+            local okFilter, result = pcall(function()
+                return filter(name, string.lower(class), child)
+            end)
+            matched = okFilter and result
+            if matched then
+                matches = matches + 1
+                local val = valueOf(child)
+                add(pathOf(child) .. " <" .. class .. ">" ..
+                    (val ~= nil and (" = " .. val) or ""), true)
             end
             if depth < maxDepth then walk(child, depth + 1) end
         end
     end
     walk(root, 1)
-    push("[listed nodes: " .. tostring(count) .. "]")
+    add("[" .. label .. ": " .. matches .. " matches / " .. visited .. " nodes checked]", true)
 end
 
-local function runDiagnostic()
+local function saveFull()
+    if type(ENV.writefile) == "function" then
+        local ok, err = pcall(ENV.writefile, "Starclipse_BSS_Diagnostic_FULL.txt",
+            table.concat(FULL, "\n"))
+        if ok then return "Full report saved: Starclipse_BSS_Diagnostic_FULL.txt" end
+        return "Full report save failed: " .. tostring(err)
+    end
+    return "writefile unavailable; only compact summary can be shared"
+end
+
+local function copySummary(status)
+    local body = table.concat(SUMMARY, "\n")
+    body = body .. "\n\nSTATUS: " .. tostring(status)
+    body = body .. "\n" .. saveFull()
+    local setters = { ENV.setclipboard, ENV.toclipboard, setclipboard, toclipboard }
+    for _, fn in pairs(setters) do
+        if type(fn) == "function" then
+            local ok = pcall(fn, body)
+            if ok then
+                pcall(print, "[Starclipse BSS] COMPACT SUMMARY COPIED")
+                return
+            end
+        end
+    end
+    pcall(print, "[Starclipse BSS] Clipboard unavailable. " .. saveFull())
+end
+
+local function run()
     local player = Players.LocalPlayer
     section("SESSION")
-    push("PlaceId: " .. tostring(game.PlaceId))
-    push("GameId: " .. tostring(game.GameId))
-    push("JobId: " .. tostring(game.JobId))
-    push("Player: " .. tostring(player and player.Name))
-    push("UserId: " .. tostring(player and player.UserId))
-    push("Executor: " .. tostring(identifyexecutor and identifyexecutor() or "unknown"))
-    push("Time: " .. os.date("!%Y-%m-%d %H:%M:%S UTC"))
+    add("PlaceId=" .. tostring(game.PlaceId) .. " | GameId=" .. tostring(game.GameId), true)
+    add("Player=" .. tostring(player and player.Name) .. " | UserId=" ..
+        tostring(player and player.UserId), true)
+    add("Executor=" .. tostring(identifyexecutor and identifyexecutor() or "unknown"), true)
 
-    section("PLAYER CHILDREN")
+    section("PLAYER DATA")
     if player then
-        inspectTree(player, 3, function(name, class)
-            return name:find("honey") or name:find("bee") or name:find("stat")
-                or name:find("hive") or class:find("value")
-        end)
+        inspectTree(player, 4, function(n, c)
+            return n:find("honey") or n:find("bee") or n:find("stat")
+                or n:find("hive") or c:find("value")
+        end, "PLAYER")
     else
-        push("LocalPlayer unavailable")
+        add("LocalPlayer unavailable", true)
     end
 
-    section("CHARACTER")
-    if player and player.Character then
-        inspectTree(player.Character, 2, function(name, class)
-            return name:find("bee") or name:find("honey") or class:find("value")
-        end)
-    else
-        push("Character unavailable")
-    end
+    section("REPLICATEDSTORAGE CANDIDATES")
+    inspectTree(ReplicatedStorage, 5, function(n, c)
+        return n:find("bee") or n:find("honey") or n:find("stat")
+            or n:find("mutat") or n:find("rarity") or n:find("hive")
+            or (c == "modulescript" and (n:find("data") or n:find("config")))
+    end, "REPLICATEDSTORAGE")
 
-    section("REPLICATEDSTORAGE - BEE / HONEY / STAT CANDIDATES")
-    inspectTree(ReplicatedStorage, 4, function(name, class, obj)
-        if name:find("bee") or name:find("honey") or name:find("stat")
-            or name:find("mutat") or name:find("rarity") or name:find("type") then
-            return true
-        end
-        if class == "ModuleScript" then
-            return name:find("bee") ~= nil or name:find("stat") ~= nil
-                or name:find("honey") ~= nil or name:find("mutat") ~= nil
-        end
-        return false
-    end)
+    section("HIVE / HONEYCOMB CANDIDATES")
+    inspectTree(Workspace, 5, function(n)
+        return n:find("hive") or n:find("honeycomb") or n:find("cell")
+            or n:find("bee") or n:find("honey")
+    end, "WORKSPACE")
 
-    section("WORKSPACE - HIVE / HONEYCOMB CANDIDATES")
-    inspectTree(Workspace, 5, function(name, class)
-        return name:find("hive") or name:find("honeycomb") or name:find("cell")
-            or name:find("bee") or name:find("honey")
-    end)
-
-    section("PLAYER GUI - BEE / HONEY TEXT CANDIDATES")
-    local pg = player and player:FindFirstChildOfClass("PlayerGui")
-    if pg then
-        inspectTree(pg, 5, function(name, class, obj)
-            if name:find("bee") or name:find("honey") or name:find("hive")
-                or name:find("mutat") or name:find("level") then return true end
-            if class == "TextLabel" or class == "TextButton" then
-                local ok, text = pcall(function() return obj.Text end)
-                return ok and (text:lower():find("honey") or text:lower():find("bee") ~= nil)
+    section("GUI CANDIDATES")
+    local gui = player and player:FindFirstChildOfClass("PlayerGui")
+    if gui then
+        inspectTree(gui, 5, function(n, c, obj)
+            if n:find("bee") or n:find("honey") or n:find("hive")
+                or n:find("mutat") or n:find("level") then return true end
+            if c == "textlabel" or c == "textbutton" then
+                local ok, txt = pcall(function() return obj.Text end)
+                return ok and (txt:lower():find("honey") or txt:lower():find("bee"))
             end
             return false
-        end)
+        end, "PLAYERGUI")
     else
-        push("PlayerGui unavailable")
+        add("PlayerGui unavailable", true)
     end
 
-    section("VALUE OBJECTS - HONEY / BEE / LEVEL / MUTATION")
+    section("NAMED VALUE OBJECTS")
     local roots = { player, ReplicatedStorage, Workspace }
+    local total = 0
     for _, root in ipairs(roots) do
         if root then
             local ok, descendants = pcall(function() return root:GetDescendants() end)
             if ok then
                 for _, obj in ipairs(descendants) do
+                    if total >= MAX_VALUE_MATCHES then break end
                     local n = string.lower(obj.Name)
                     if obj:IsA("ValueBase") and (n:find("honey") or n:find("bee")
                         or n:find("level") or n:find("mutat") or n:find("rarity")) then
-                        push(safePath(obj) .. " = " .. tostring(obj.Value) .. " <" .. obj.ClassName .. ">")
+                        total = total + 1
+                        add(pathOf(obj) .. " = " .. tostring(obj.Value) ..
+                            " <" .. obj.ClassName .. ">", true)
                     end
                 end
             end
         end
     end
-
+    add("[named values listed: " .. total .. "]", true)
     section("END")
-    push("Diagnostic completed without a fatal error.")
+    add("Diagnostic finished.", true)
 end
 
--- Capture engine/executor output errors emitted while this diagnostic is running.
-local logConnection
+local connection
 pcall(function()
-    logConnection = LogService.MessageOut:Connect(function(message, messageType)
+    connection = LogService.MessageOut:Connect(function(message, messageType)
         local kind = tostring(messageType)
         if kind:find("Error") or kind:find("Warning") then
-            push("[ENGINE " .. kind .. "] " .. tostring(message))
+            add("[ENGINE " .. kind .. "] " .. tostring(message), true)
         end
     end)
 end)
 
-push("Starclipse BSS diagnostic started.")
-local ok, err = xpcall(runDiagnostic, function(e)
+add("Starclipse BSS compact diagnostic started.", true)
+local ok, err = xpcall(run, function(e)
     local trace = debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e)
-    push("[FATAL RUNTIME ERROR]\n" .. trace)
+    add("[FATAL ERROR] " .. trace, true)
     return trace
 end)
 
-if not ok then
-    push("Diagnostic terminated because of an error.")
-else
-    push("Diagnostic status: SUCCESS")
-end
-
-if logConnection then pcall(function() logConnection:Disconnect() end) end
-copyReport(ok and "SUCCESS" or "RUNTIME ERROR")
+if connection then pcall(function() connection:Disconnect() end) end
+if not ok then add("Diagnostic failed: " .. tostring(err), true) end
+copySummary(ok and "SUCCESS" or "RUNTIME ERROR")
