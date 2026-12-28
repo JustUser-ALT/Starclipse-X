@@ -8,7 +8,7 @@ local LogService = game:GetService("LogService")
 
 local ENV = (getgenv and getgenv()) or _G
 local FULL, SUMMARY = {}, {}
-local MAX_FULL_LINES, MAX_SUMMARY_LINES = 1600, 140
+local MAX_FULL_LINES, MAX_SUMMARY_LINES = 2400, 220
 local MAX_CHILDREN = 220
 local MAX_VALUE_MATCHES = 100
 
@@ -101,67 +101,6 @@ local function run()
     add("Player=" .. tostring(player and player.Name) .. " | UserId=" ..
         tostring(player and player.UserId), true)
     add("Executor=" .. tostring(identifyexecutor and identifyexecutor() or "unknown"), true)
-
-    section("PLAYER DATA")
-    if player then
-        inspectTree(player, 4, function(n, c)
-            return n:find("honey") or n:find("bee") or n:find("stat")
-                or n:find("hive") or c:find("value")
-        end, "PLAYER")
-    else
-        add("LocalPlayer unavailable", true)
-    end
-
-    section("REPLICATEDSTORAGE CANDIDATES")
-    inspectTree(ReplicatedStorage, 5, function(n, c)
-        return n:find("bee") or n:find("honey") or n:find("stat")
-            or n:find("mutat") or n:find("rarity") or n:find("hive")
-            or (c == "modulescript" and (n:find("data") or n:find("config")))
-    end, "REPLICATEDSTORAGE")
-
-    section("HIVE / HONEYCOMB CANDIDATES")
-    inspectTree(Workspace, 5, function(n)
-        return n:find("hive") or n:find("honeycomb") or n:find("cell")
-            or n:find("bee") or n:find("honey")
-    end, "WORKSPACE")
-
-    section("GUI CANDIDATES")
-    local gui = player and player:FindFirstChildOfClass("PlayerGui")
-    if gui then
-        inspectTree(gui, 5, function(n, c, obj)
-            if n:find("bee") or n:find("honey") or n:find("hive")
-                or n:find("mutat") or n:find("level") then return true end
-            if c == "textlabel" or c == "textbutton" then
-                local ok, txt = pcall(function() return obj.Text end)
-                return ok and (txt:lower():find("honey") or txt:lower():find("bee"))
-            end
-            return false
-        end, "PLAYERGUI")
-    else
-        add("PlayerGui unavailable", true)
-    end
-
-    section("NAMED VALUE OBJECTS")
-    local roots = { player, ReplicatedStorage, Workspace }
-    local total = 0
-    for _, root in ipairs(roots) do
-        if root then
-            local ok, descendants = pcall(function() return root:GetDescendants() end)
-            if ok then
-                for _, obj in ipairs(descendants) do
-                    if total >= MAX_VALUE_MATCHES then break end
-                    local n = string.lower(obj.Name)
-                    if obj:IsA("ValueBase") and (n:find("honey") or n:find("bee")
-                        or n:find("level") or n:find("mutat") or n:find("rarity")) then
-                        total = total + 1
-                        add(pathOf(obj) .. " = " .. tostring(obj.Value) ..
-                            " <" .. obj.ClassName .. ">", true)
-                    end
-                end
-            end
-        end
-    end
-    add("[named values listed: " .. total .. "]", true)
 
     section("PLAYER HIVE - DYNAMIC HIVE1 TO HIVE6")
     local hiveRef = player and player:FindFirstChild("Honeycomb")
@@ -263,6 +202,68 @@ local function run()
     else
         add("ReplicatedStorage.BeeTypes missing", true)
     end
+
+
+    section("PLAYER DATA")
+    if player then
+        inspectTree(player, 4, function(n, c)
+            return n:find("honey") or n:find("bee") or n:find("stat")
+                or n:find("hive") or c:find("value")
+        end, "PLAYER")
+    else
+        add("LocalPlayer unavailable", true)
+    end
+
+    section("REPLICATEDSTORAGE CANDIDATES")
+    inspectTree(ReplicatedStorage, 5, function(n, c)
+        return n:find("bee") or n:find("honey") or n:find("stat")
+            or n:find("mutat") or n:find("rarity") or n:find("hive")
+            or (c == "modulescript" and (n:find("data") or n:find("config")))
+    end, "REPLICATEDSTORAGE")
+
+    section("HIVE / HONEYCOMB CANDIDATES")
+    inspectTree(Workspace, 5, function(n)
+        return n:find("hive") or n:find("honeycomb") or n:find("cell")
+            or n:find("bee") or n:find("honey")
+    end, "WORKSPACE")
+
+    section("GUI CANDIDATES")
+    local gui = player and player:FindFirstChildOfClass("PlayerGui")
+    if gui then
+        inspectTree(gui, 5, function(n, c, obj)
+            if n:find("bee") or n:find("honey") or n:find("hive")
+                or n:find("mutat") or n:find("level") then return true end
+            if c == "textlabel" or c == "textbutton" then
+                local ok, txt = pcall(function() return obj.Text end)
+                return ok and (txt:lower():find("honey") or txt:lower():find("bee"))
+            end
+            return false
+        end, "PLAYERGUI")
+    else
+        add("PlayerGui unavailable", true)
+    end
+
+    section("NAMED VALUE OBJECTS")
+    local roots = { player, ReplicatedStorage, Workspace }
+    local total = 0
+    for _, root in ipairs(roots) do
+        if root then
+            local ok, descendants = pcall(function() return root:GetDescendants() end)
+            if ok then
+                for _, obj in ipairs(descendants) do
+                    if total >= MAX_VALUE_MATCHES then break end
+                    local n = string.lower(obj.Name)
+                    if obj:IsA("ValueBase") and (n:find("honey") or n:find("bee")
+                        or n:find("level") or n:find("mutat") or n:find("rarity")) then
+                        total = total + 1
+                        add(pathOf(obj) .. " = " .. tostring(obj.Value) ..
+                            " <" .. obj.ClassName .. ">", true)
+                    end
+                end
+            end
+        end
+    end
+    add("[named values listed: " .. total .. "]", true)
 
     section("END")
     add("Diagnostic finished.", true)
