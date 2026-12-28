@@ -1,211 +1,139 @@
--- Starclipse X | BSS | focused hive-cell diagnostics
--- Clipboard: compact report (max ~150 lines). No require(), remotes, or game mutations.
+-- Starclipse X | BSS | focused data locator v3
+-- Read-only scan. No require(), remote calls, or game mutations.
+-- Clipboard output is capped to 145 lines.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local ENV = (getgenv and getgenv()) or _G
 
-local REPORT = {}
-local MAX_LINES = 150
-local function add(value)
-    if #REPORT < MAX_LINES then
-        REPORT[#REPORT + 1] = tostring(value)
-        pcall(print, tostring(value))
+local OUT, MAX_LINES = {}, 145
+local function add(s)
+    if #OUT < MAX_LINES then
+        OUT[#OUT + 1] = tostring(s)
+        pcall(print, tostring(s))
     end
 end
 
-local function safeValue(obj)
+local function safeFullName(obj)
+    local ok, result = pcall(function() return obj:GetFullName() end)
+    return ok and result or obj.Name
+end
+
+local function valueText(obj)
     local ok, value = pcall(function()
         if obj:IsA("ValueBase") then return obj.Value end
         return nil
     end)
-    if ok and value ~= nil then return tostring(value) end
-    return nil
+    if not ok or value == nil then return nil end
+    if typeof(value) == "Instance" then
+        return value and safeFullName(value) or "nil"
+    end
+    return tostring(value)
 end
 
-local function addAttributes(obj, prefix)
+local function attrsText(obj)
     local ok, attrs = pcall(function() return obj:GetAttributes() end)
-    if ok then
-        for key, value in pairs(attrs) do
-            add(prefix .. "ATTR " .. tostring(key) .. "=" .. tostring(value))
-        end
+    if not ok then return end
+    for key, value in pairs(attrs) do
+        add("  ATTR " .. tostring(key) .. "=" .. tostring(value))
     end
 end
 
-local function describeNode(obj, prefix)
-    local line = prefix .. obj.Name .. " <" .. obj.ClassName .. ">"
-    local value = safeValue(obj)
-    if value ~= nil then line = line .. " = " .. value end
-    if obj:IsA("ObjectValue") then
-        local ok, target = pcall(function() return obj.Value end)
-        if ok then line = line .. " -> " .. (target and target:GetFullName() or "nil") end
+local terms = {
+    "bee", "hive", "level", "mutation", "gifted", "rarity", "type",
+    "stat", "data", "inventory", "equip", "honeycomb", "pollen"
+}
+
+local function relevantName(name)
+    local lower = string.lower(name)
+    for _, term in ipairs(terms) do
+        if string.find(lower, term, 1, true) then return true end
     end
-    add(line)
-    addAttributes(obj, prefix)
+    return false
 end
 
-local function inspectBranch(root, prefix, maxNodes)
-    if not root then return end
+local function scanRoot(root, label, budget)
+    if not root then
+        add("ROOT MISSING: " .. label)
+        return
+    end
     local ok, descendants = pcall(function() return root:GetDescendants() end)
-    if not ok then add(prefix .. "[GetDescendants failed]") return end
-    local count = math.min(#descendants, maxNodes)
-    for i = 1, count do
-        describeNode(descendants[i], prefix)
+    if not ok then
+        add("ROOT SCAN FAILED: " .. label)
+        return
     end
-    if #descendants > count then
-        add(prefix .. "... truncated " .. tostring(#descendants - count) .. " descendants")
+    local hits, checked = 0, 0
+    for _, obj in ipairs(descendants) do
+        checked = checked + 1
+        local class = obj.ClassName
+        local match = relevantName(obj.Name)
+        if obj:IsA("ValueBase") and match then
+            local val = valueText(obj)
+            add("MATCH [" .. label .. "] " .. safeFullName(obj) ..
+                " <" .. class .. ">" .. (val and (" = " .. val) or ""))
+            attrsText(obj)
+            hits = hits + 1
+        elseif (obj:IsA("Folder") or obj:IsA("Model")) and match then
+            add("CONTAINER [" .. label .. "] " .. safeFullName(obj) ..
+                " <" .. class .. "> children=" .. tostring(#obj:GetChildren()))
+            attrsText(obj)
+            hits = hits + 1
+        elseif obj:IsA("ObjectValue") and match then
+            local val = valueText(obj)
+            add("OBJECT REF [" .. label .. "] " .. safeFullName(obj) ..
+                " -> " .. tostring(val))
+            hits = hits + 1
+        end
+        if hits >= budget or #OUT >= MAX_LINES - 3 then break end
     end
+    add("SCAN " .. label .. ": descendants=" .. tostring(checked) ..
+        " | matches=" .. tostring(hits))
 end
 
-local function run()
-    local player = Players.LocalPlayer
-    add("STARCLIPSE BSS FOCUSED DIAGNOSTIC v2")
-    add("PlaceId=" .. tostring(game.PlaceId) .. " | Player=" .. tostring(player and player.Name))
+local player = Players.LocalPlayer
+add("STARCLIPSE BSS DATA LOCATOR v3")
+add("PlaceId=" .. tostring(game.PlaceId) .. " | Player=" .. tostring(player and player.Name))
 
-    local hiveRef = player and player:FindFirstChild("Honeycomb")
-    local hive
-    if hiveRef and hiveRef:IsA("ObjectValue") then
-        local ok, value = pcall(function() return hiveRef.Value end)
-        if ok then hive = value end
-    end
-    add("AssignedHive=" .. (hive and hive:GetFullName() or "nil"))
+local hiveRef = player and player:FindFirstChild("Honeycomb")
+local hive
+if hiveRef and hiveRef:IsA("ObjectValue") then
+    pcall(function() hive = hiveRef.Value end)
+end
+add("AssignedHive=" .. (hive and safeFullName(hive) or "nil"))
 
-    local core = player and player:FindFirstChild("CoreStats")
-    local honey = core and core:FindFirstChild("Honey")
-    add("Honey=" .. (honey and tostring(honey.Value) or "missing"))
+local core = player and player:FindFirstChild("CoreStats")
+local honey = core and core:FindFirstChild("Honey")
+add("Honey=" .. (honey and tostring(honey.Value) or "missing"))
 
-    if hive then
-        local cellsFolder = hive:FindFirstChild("Cells")
-        local cells = cellsFolder and cellsFolder:GetChildren() or {}
-        local counts, occupied = {}, {}
-        for _, cell in ipairs(cells) do
-            local typeObj = cell:FindFirstChild("CellType")
-            local cellType = typeObj and tostring(typeObj.Value) or "MISSING"
-            counts[cellType] = (counts[cellType] or 0) + 1
-            if cellType ~= "Empty" and cellType ~= "MISSING" then
-                occupied[#occupied + 1] = cell
-            end
-        end
+add("-- PLAYER TREE")
+scanRoot(player, "PLAYER", 55)
 
-        add("HIVE_CELLS=" .. tostring(#cells) .. " | OCCUPIED_BY_CELLTYPE=" ..
-            tostring(#occupied))
-        for name, count in pairs(counts) do
-            add("CELLTYPE " .. name .. " x" .. tostring(count))
-        end
+local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+add("-- PLAYER GUI TREE")
+scanRoot(playerGui, "PLAYERGUI", 25)
 
-        for index, cell in ipairs(occupied) do
-            add("-- OCCUPIED CELL " .. tostring(index) .. ": " .. cell:GetFullName())
-            for _, child in ipairs(cell:GetChildren()) do
-                describeNode(child, "  ")
-            end
-            addAttributes(cell, "  ")
-            local beeRef = cell:FindFirstChild("Bee")
-            if beeRef and beeRef:IsA("ObjectValue") then
-                local ok, bee = pcall(function() return beeRef.Value end)
-                if ok and bee then
-                    add("  BEE_OBJECT=" .. bee:GetFullName() .. " <" .. bee.ClassName .. ">")
-                    inspectBranch(bee, "    ", 35)
-                else
-                    add("  BEE_OBJECTVALUE is nil (CellType remains authoritative)")
-                end
-            end
-            -- Include any nested cell data not already shown by the direct-child list.
-            local ok, descendants = pcall(function() return cell:GetDescendants() end)
-            if ok then
-                local shown = 0
-                for _, node in ipairs(descendants) do
-                    if node ~= beeRef and not (beeRef and node:IsDescendantOf(beeRef)) then
-                        if node:IsA("ValueBase") then
-                            describeNode(node, "  NESTED ")
-                            shown = shown + 1
-                        end
-                    end
-                    if shown >= 20 then break end
-                end
-            end
-        end
-    else
-        add("ERROR: Player.Honeycomb.Value unavailable")
-    end
+add("-- REPLICATED STORAGE TREE")
+scanRoot(ReplicatedStorage, "REPLICATED", 45)
 
-    add("-- HIVE1-HIVE6 CELLTYPE COUNTS")
-    local allHives = Workspace:FindFirstChild("Honeycombs")
-    if allHives then
-        for i = 1, 6 do
-            local model = allHives:FindFirstChild("Hive" .. i)
-            local folder = model and model:FindFirstChild("Cells")
-            if folder then
-                local counts, occupiedCount = {}, 0
-                local list = folder:GetChildren()
-                for _, cell in ipairs(list) do
-                    local t = cell:FindFirstChild("CellType")
-                    local name = t and tostring(t.Value) or "MISSING"
-                    counts[name] = (counts[name] or 0) + 1
-                    if name ~= "Empty" and name ~= "MISSING" then
-                        occupiedCount = occupiedCount + 1
-                    end
-                end
-                local parts = {}
-                for name, count in pairs(counts) do
-                    parts[#parts + 1] = name .. "=" .. tostring(count)
-                end
-                add(model.Name .. ": total=" .. tostring(#list) ..
-                    " occupied=" .. tostring(occupiedCount) .. " | " ..
-                    table.concat(parts, ", "))
-            end
-        end
-    end
+add("-- ASSIGNED HIVE TREE")
+scanRoot(hive, "HIVE", 35)
 
-    add("-- PLAYER CORE STATS")
-    if core then
-        for _, node in ipairs(core:GetChildren()) do
-            describeNode(node, "  ")
-        end
-    end
+add("-- WORKSPACE BEE / DATA TREE")
+scanRoot(Workspace, "WORKSPACE", 35)
 
-    add("-- RELEVANT MODULE STRUCTURE (NO REQUIRE)")
-    local moduleNames = {
-        "BeeStats", "HCCellTypes", "ClientStatCache", "PlayerStatsCodec",
-        "ClientStatTools", "StatTools", "BeeAbilityDefs", "BeeTypes"
-    }
-    for _, name in ipairs(moduleNames) do
-        local module = ReplicatedStorage:FindFirstChild(name)
-        if module then
-            add("MODULE " .. module:GetFullName() .. " <" .. module.ClassName .. ">")
-            for _, child in ipairs(module:GetChildren()) do
-                describeNode(child, "  ")
-            end
-        end
-    end
-    local beeStats = ReplicatedStorage:FindFirstChild("BeeStats")
-    if beeStats then
-        for _, name in ipairs({"BeeMutations", "BeeStatMods"}) do
-            local sub = beeStats:FindFirstChild(name)
-            if sub then
-                add("SUBMODULE " .. sub:GetFullName() .. " <" .. sub.ClassName .. ">")
-                for _, child in ipairs(sub:GetChildren()) do
-                    describeNode(child, "  ")
-                end
-            end
-        end
-    end
-
-    add("END | lines=" .. tostring(#REPORT) .. " (limit " .. tostring(MAX_LINES) .. ")")
+add("-- REPLICATED STORAGE TOP LEVEL")
+for _, child in ipairs(ReplicatedStorage:GetChildren()) do
+    add("RS CHILD " .. child.Name .. " <" .. child.ClassName ..
+        "> children=" .. tostring(#child:GetChildren()))
 end
 
-local ok, err = xpcall(run, function(e)
-    return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e)
-end)
-if not ok then add("FATAL=" .. tostring(err)) end
-
-local output = table.concat(REPORT, "\n")
+add("-- END | lines=" .. tostring(#OUT))
+local output = table.concat(OUT, "\n")
 local copied = false
 for _, fn in pairs({ENV.setclipboard, ENV.toclipboard, setclipboard, toclipboard}) do
     if type(fn) == "function" then
-        local success = pcall(fn, output)
-        if success then copied = true break end
+        if pcall(fn, output) then copied = true break end
     end
 end
-add(copied and "[Starclipse] Report copied to clipboard." or
-    "[Starclipse] Clipboard API unavailable; see executor output.")
+add(copied and "[Starclipse] Report copied." or "[Starclipse] Clipboard unavailable.")
