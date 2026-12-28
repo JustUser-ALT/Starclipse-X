@@ -41,7 +41,7 @@ local function copyReport(reason)
     local copied, copyError = false, nil
 
     local setters = { ENV.setclipboard, ENV.toclipboard, setclipboard, toclipboard }
-    for _, fn in ipairs(setters) do
+    for _, fn in pairs(setters) do
         if type(fn) == "function" then
             local ok = pcall(fn, body)
             if ok then copied = true break end
