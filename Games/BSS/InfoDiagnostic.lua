@@ -180,90 +180,82 @@ local function run()
         add("CoreStats.Honey missing", true)
     end
 
-    section("BEETYPES MODULE STRUCTURE - NO REQUIRE")
-    local beeTypes = ReplicatedStorage:FindFirstChild("BeeTypes")
-    if beeTypes then
-        add("BeeTypes = " .. pathOf(beeTypes) .. " <" .. beeTypes.ClassName .. ">", true)
-        local function listModuleTree(parent, depth, prefix)
-            if depth > 3 then return end
-            local ok, children = pcall(function() return parent:GetChildren() end)
-            if not ok then return end
-            for _, child in ipairs(children) do
-                local line = prefix .. pathOf(child) .. " <" .. child.ClassName .. ">"
+    section("PLAYER CORE STATS INVENTORY")
+    local stats = player and player:FindFirstChild("CoreStats")
+    if stats then
+        for _, item in ipairs(stats:GetChildren()) do
+            if item:IsA("ValueBase") then
+                add("CORESTAT: " .. pathOf(item) .. " = " .. tostring(item.Value)
+                    .. " <" .. item.ClassName .. ">", true)
+            else
+                add("CORESTAT NODE: " .. pathOf(item) .. " <" .. item.ClassName .. ">", true)
+            end
+        end
+    else
+        add("CoreStats folder missing", true)
+    end
+
+    section("HIVE CELL SCHEMA")
+    if hive and hive:FindFirstChild("Cells") then
+        local cells = hive.Cells:GetChildren()
+        local classCounts, nameCounts = {}, {}
+        for _, cell in ipairs(cells) do
+            for _, child in ipairs(cell:GetChildren()) do
+                classCounts[child.ClassName] = (classCounts[child.ClassName] or 0) + 1
+                nameCounts[child.Name] = (nameCounts[child.Name] or 0) + 1
+            end
+        end
+        add("Cells scanned = " .. tostring(#cells), true)
+        for class, count in pairs(classCounts) do
+            add("CELL CHILD CLASS: " .. class .. " x" .. tostring(count), true)
+        end
+        for name, count in pairs(nameCounts) do
+            add("CELL CHILD NAME: " .. name .. " x" .. tostring(count), true)
+        end
+        for index = 1, math.min(5, #cells) do
+            local cell = cells[index]
+            add("CELL SAMPLE: " .. pathOf(cell), true)
+            for _, child in ipairs(cell:GetChildren()) do
                 local val = valueOf(child)
-                if val ~= nil then line = line .. " = " .. val end
-                add(line, true)
-                if child:IsA("Folder") or child:IsA("Configuration") then
-                    listModuleTree(child, depth + 1, prefix .. "  ")
+                add("  " .. child.Name .. " <" .. child.ClassName .. ">"
+                    .. (val ~= nil and (" = " .. val) or ""), true)
+            end
+            local okAttr, attrs = pcall(function() return cell:GetAttributes() end)
+            if okAttr then
+                for key, value in pairs(attrs) do
+                    add("  ATTRIBUTE: " .. tostring(key) .. " = " .. tostring(value), true)
                 end
             end
         end
-        listModuleTree(beeTypes, 1, "")
+    else
+        add("Assigned hive Cells folder unavailable", true)
+    end
+
+    section("BEETYPES VISUAL METADATA")
+    local beeTypes = ReplicatedStorage:FindFirstChild("BeeTypes")
+    if beeTypes then
+        add("BeeTypes class = " .. beeTypes.ClassName, true)
+        for _, item in ipairs(beeTypes:GetChildren()) do
+            if item:IsA("Folder") then
+                local children = item:GetChildren()
+                add("VISUAL FOLDER: " .. item.Name .. " | children=" .. tostring(#children), true)
+                local examples = {}
+                for index = 1, math.min(4, #children) do
+                    examples[#examples + 1] = children[index].Name
+                end
+                if #examples > 0 then
+                    add("  examples: " .. table.concat(examples, ", "), true)
+                end
+            elseif item:IsA("ValueBase") then
+                add("VISUAL VALUE: " .. item.Name .. " = " .. tostring(item.Value)
+                    .. " <" .. item.ClassName .. ">", true)
+            else
+                add("BEETYPES NODE: " .. item.Name .. " <" .. item.ClassName .. ">", true)
+            end
+        end
     else
         add("ReplicatedStorage.BeeTypes missing", true)
     end
-
-
-    section("PLAYER DATA")
-    if player then
-        inspectTree(player, 4, function(n, c)
-            return n:find("honey") or n:find("bee") or n:find("stat")
-                or n:find("hive") or c:find("value")
-        end, "PLAYER")
-    else
-        add("LocalPlayer unavailable", true)
-    end
-
-    section("REPLICATEDSTORAGE CANDIDATES")
-    inspectTree(ReplicatedStorage, 5, function(n, c)
-        return n:find("bee") or n:find("honey") or n:find("stat")
-            or n:find("mutat") or n:find("rarity") or n:find("hive")
-            or (c == "modulescript" and (n:find("data") or n:find("config")))
-    end, "REPLICATEDSTORAGE")
-
-    section("HIVE / HONEYCOMB CANDIDATES")
-    inspectTree(Workspace, 5, function(n)
-        return n:find("hive") or n:find("honeycomb") or n:find("cell")
-            or n:find("bee") or n:find("honey")
-    end, "WORKSPACE")
-
-    section("GUI CANDIDATES")
-    local gui = player and player:FindFirstChildOfClass("PlayerGui")
-    if gui then
-        inspectTree(gui, 5, function(n, c, obj)
-            if n:find("bee") or n:find("honey") or n:find("hive")
-                or n:find("mutat") or n:find("level") then return true end
-            if c == "textlabel" or c == "textbutton" then
-                local ok, txt = pcall(function() return obj.Text end)
-                return ok and (txt:lower():find("honey") or txt:lower():find("bee"))
-            end
-            return false
-        end, "PLAYERGUI")
-    else
-        add("PlayerGui unavailable", true)
-    end
-
-    section("NAMED VALUE OBJECTS")
-    local roots = { player, ReplicatedStorage, Workspace }
-    local total = 0
-    for _, root in ipairs(roots) do
-        if root then
-            local ok, descendants = pcall(function() return root:GetDescendants() end)
-            if ok then
-                for _, obj in ipairs(descendants) do
-                    if total >= MAX_VALUE_MATCHES then break end
-                    local n = string.lower(obj.Name)
-                    if obj:IsA("ValueBase") and (n:find("honey") or n:find("bee")
-                        or n:find("level") or n:find("mutat") or n:find("rarity")) then
-                        total = total + 1
-                        add(pathOf(obj) .. " = " .. tostring(obj.Value) ..
-                            " <" .. obj.ClassName .. ">", true)
-                    end
-                end
-            end
-        end
-    end
-    add("[named values listed: " .. total .. "]", true)
 
     section("END")
     add("Diagnostic finished.", true)
