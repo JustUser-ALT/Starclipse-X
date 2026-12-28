@@ -1,102 +1,98 @@
--- Starclipse X | BSS | hive combo + level probe v5
--- Read-only. No require(), remotes, or mutations. Clipboard report <=145 lines.
-local Players = game:GetService("Players")
-local RS = game:GetService("ReplicatedStorage")
-local WS = game:GetService("Workspace")
-local ENV = (getgenv and getgenv()) or _G
-local OUT, LIMIT = {}, 145
-local function add(s)
-    if #OUT < LIMIT then OUT[#OUT+1] = tostring(s); pcall(print, tostring(s)) end
-end
-local function full(o)
-    local ok,v=pcall(function() return o:GetFullName() end)
-    return ok and v or o.Name
-end
-local function attrs(o,prefix)
-    if not o then return end
-    local ok,a=pcall(function() return o:GetAttributes() end)
-    if ok then for k,v in pairs(a) do add(prefix.."ATTR "..tostring(k).."="..tostring(v)) end end
-end
-local function describe(o,prefix)
-    local line=prefix..o.Name.." <"..o.ClassName..">"
-    local ok,v=pcall(function() if o:IsA("ValueBase") then return o.Value end end)
-    if ok and v~=nil then
-        if typeof(v)=="Instance" then line=line.." -> "..(v and full(v) or "nil")
-        else line=line.." = "..tostring(v) end
-    end
-    add(line); attrs(o,prefix.."  ")
-end
-local function dump(o,label,max,deep)
-    if not o then add("MISSING "..label); return end
-    add("-- "..label.." ["..full(o).."]"); attrs(o,"  ")
-    local kids=o:GetChildren()
-    add("CHILDREN="..#kids)
-    for i=1,math.min(#kids,max) do
-        local c=kids[i]; describe(c,"  ")
-        if deep and (c:IsA("Folder") or c:IsA("Model") or c:IsA("Configuration")) then
-            local n=0
-            for _,d in ipairs(c:GetDescendants()) do
-                if d:IsA("ValueBase") or d:IsA("Folder") or d:IsA("Configuration") then
-                    describe(d,"    "); n=n+1
-                    if n>=12 then break end
-                end
-            end
-        end
-    end
-end
+-- Starclipse X | BSS | stat cache + level UI probe v6
+-- Read-only. Source is inspected as text only; no scripts/modules/remotes are executed.
+local Players=game:GetService("Players")
+local RS=game:GetService("ReplicatedStorage")
 local p=Players.LocalPlayer
-add("STARCLIPSE BSS HIVE COMBO + LEVEL PROBE v5")
-add("PlaceId="..tostring(game.PlaceId).." Player="..tostring(p and p.Name))
+local OUT,LIMIT={},145
+local function add(s) if #OUT<LIMIT then OUT[#OUT+1]=tostring(s); pcall(print,tostring(s)) end end
+local function full(o) local ok,v=pcall(function() return o:GetFullName() end); return ok and v or o.Name end
+local function attrs(o,pre)
+ local ok,a=pcall(function() return o:GetAttributes() end)
+ if ok then for k,v in pairs(a) do add(pre.."ATTR "..tostring(k).."="..tostring(v)) end end
+end
+local function prop(o,k,pre)
+ local ok,v=pcall(function() return o[k] end)
+ if ok then
+  if typeof(v)=="Instance" then add(pre..k.." -> "..(v and full(v) or "nil"))
+  elseif typeof(v)=="string" or typeof(v)=="number" or typeof(v)=="boolean" then add(pre..k.."="..tostring(v)) end
+ else add(pre..k.."=<unreadable>") end
+end
 local href=p and p:FindFirstChild("Honeycomb")
-local hive
-if href and href:IsA("ObjectValue") then pcall(function() hive=href.Value end) end
-dump(hive,"ASSIGNED HIVE",25,false)
+local hive=href and href.Value
 local cells=hive and hive:FindFirstChild("Cells")
 local cell=cells and cells:FindFirstChild("C1,1")
-dump(cell,"BASIC BEE CELL",25,false)
+add("STARCLIPSE BSS STAT CACHE + LEVEL UI PROBE v6")
+add("Player="..tostring(p and p.Name))
+if hive then
+ add("-- HIVE COMBO")
+ attrs(hive,"")
+ local combo=hive:GetAttribute("HiveCombos")
+ if combo~=nil then
+  add("HiveCombos raw="..tostring(combo).." length="..#tostring(combo))
+  local n=0
+  for part in (tostring(combo).."|"):gmatch("(.-)|") do n=n+1; add("HiveCombos segment "..n.."=["..part.."]") end
+ end
+end
 if cell then
-    dump(cell:FindFirstChild("LevelPart"),"CELL LEVELPART",20,true)
-    for _,name in ipairs({"Backplate","Cell","Faceplate"}) do
-        dump(cell:FindFirstChild(name),"CELL VISUAL "..name,12,true)
+ add("-- CELL OBJECTVALUE")
+ local b=cell:FindFirstChild("Bee")
+ if b then
+  prop(b,"Value","")
+  attrs(b,"")
+  local ok,v=pcall(function() return b.Value end)
+  if ok and v then add("BeeValue class="..v.ClassName.." path="..full(v)); attrs(v,"BeeValue ")
+  elseif ok then add("BeeValue is NIL") else add("BeeValue read failed") end
+ end
+ local gui=cell:FindFirstChild("LevelPart") and cell.LevelPart:FindFirstChildWhichIsA("SurfaceGui")
+ if gui then
+  add("-- LEVEL SURFACEGUI ["..full(gui).."]")
+  for _,o in ipairs(gui:GetDescendants()) do
+   if o:IsA("GuiObject") then
+    add("GUI "..full(o).." <"..o.ClassName..">")
+    if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
+     prop(o,"Text","  "); prop(o,"Visible","  ")
     end
+    attrs(o,"  ")
+   elseif o:IsA("ValueBase") then
+    prop(o,"Value","VALUE ")
+   end
+  end
+ end
 end
-dump(p and p:FindFirstChild("TradeConfig"),"TRADE CONFIG",30,true)
-dump(p and p:FindFirstChild("PlayerScripts"),"PLAYER SCRIPTS",35,false)
-add("-- PLAYER SCRIPT NAMES MATCHING DATA TERMS")
+local function sourceScan(o,label)
+ if not o then add("MISSING "..label); return end
+ add("-- SOURCE SCAN "..label.." ["..full(o).."]")
+ local ok,s=pcall(function() return o.Source end)
+ if not ok or type(s)~="string" then add("SOURCE UNREADABLE"); return end
+ add("SOURCE BYTES="..#s)
+ local keys={"honeycomb","clientstatcache","playerstatscodec","bee","getstats","playerstats","fireServer","invokeServer","hivecombos"}
+ local lines={}
+ for line in (s.."\n"):gmatch("(.-)\n") do lines[#lines+1]=line end
+ local hits,seen=0,{}
+ for i,line in ipairs(lines) do
+  local low=string.lower(line)
+  local matched=false
+  for _,k in ipairs(keys) do if low:find(k,1,true) then matched=true; break end end
+  if matched and not seen[i] then
+   for j=math.max(1,i-1),math.min(#lines,i+1) do
+    if not seen[j] then add("L"..j..": "..lines[j]); seen[j]=true end
+   end
+   hits=hits+1
+   if hits>=12 then break end
+  end
+ end
+ if hits==0 then add("NO KEYWORD MATCHES") end
+end
 local ps=p and p:FindFirstChild("PlayerScripts")
-if ps then
-    local count=0
-    for _,o in ipairs(ps:GetDescendants()) do
-        if o:IsA("ModuleScript") or o:IsA("LocalScript") then
-            local n=string.lower(o.Name)
-            if n:find("bee",1,true) or n:find("hive",1,true) or n:find("stat",1,true)
-                or n:find("data",1,true) or n:find("cache",1,true) then
-                add("SCRIPT "..full(o).." <"..o.ClassName..">"); count=count+1
-                if count>=25 then break end
-            end
-        end
-    end
-end
-add("-- REPLICATED STORAGE TOP LEVEL")
-for _,o in ipairs(RS:GetChildren()) do
-    add("RS "..o.Name.." <"..o.ClassName.."> children="..#o:GetChildren())
-end
-add("-- RELEVANT REMOTE NAMES")
-local remoteCount=0
-for _,o in ipairs(RS:GetDescendants()) do
-    if o:IsA("RemoteEvent") or o:IsA("RemoteFunction") then
-        local n=string.lower(o.Name)
-        if n:find("bee",1,true) or n:find("hive",1,true) or n:find("stat",1,true)
-            or n:find("data",1,true) or n:find("player",1,true) then
-            add("REMOTE "..full(o).." <"..o.ClassName..">"); remoteCount=remoteCount+1
-            if remoteCount>=30 then break end
-        end
-    end
-end
+sourceScan(ps and ps:FindFirstChild("ClientStatCacheInit"),"ClientStatCacheInit")
+sourceScan(RS:FindFirstChild("ClientStatCache"),"ReplicatedStorage.ClientStatCache")
+sourceScan(RS:FindFirstChild("PlayerStatsCodec"),"ReplicatedStorage.PlayerStatsCodec")
+sourceScan(RS:FindFirstChild("HoneycombFileTools"),"ReplicatedStorage.HoneycombFileTools")
 add("END lines="..#OUT)
 local output=table.concat(OUT,"\n")
+local env=(getgenv and getgenv()) or _G
 local copied=false
-for _,fn in pairs({ENV.setclipboard,ENV.toclipboard,setclipboard,toclipboard}) do
-    if type(fn)=="function" and pcall(fn,output) then copied=true; break end
+for _,fn in pairs({env.setclipboard,env.toclipboard,setclipboard,toclipboard}) do
+ if type(fn)=="function" and pcall(fn,output) then copied=true; break end
 end
 add(copied and "[Starclipse] Report copied." or "[Starclipse] Clipboard unavailable.")
