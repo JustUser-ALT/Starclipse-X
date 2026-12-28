@@ -162,6 +162,108 @@ local function run()
         end
     end
     add("[named values listed: " .. total .. "]", true)
+
+    section("PLAYER HIVE - DYNAMIC HIVE1 TO HIVE6")
+    local hiveRef = player and player:FindFirstChild("Honeycomb")
+    local hive = nil
+    if hiveRef and hiveRef:IsA("ObjectValue") then
+        local ok, value = pcall(function() return hiveRef.Value end)
+        if ok then hive = value end
+        add("Player.Honeycomb = " .. tostring(hive and pathOf(hive) or "nil"), true)
+    else
+        add("Player.Honeycomb ObjectValue missing", true)
+    end
+
+    if not hive then
+        add("Assigned hive could not be resolved; scanning Workspace.Honeycombs Hive1-Hive6", true)
+        local allHives = Workspace:FindFirstChild("Honeycombs")
+        if allHives then
+            for i = 1, 6 do
+                local candidate = allHives:FindFirstChild("Hive" .. i)
+                if candidate then add("Found " .. pathOf(candidate), true) end
+            end
+        end
+    else
+        local cellsFolder = hive:FindFirstChild("Cells")
+        if not cellsFolder then
+            add("Assigned hive has no Cells folder", true)
+        else
+            local cells = cellsFolder:GetChildren()
+            local occupied, listed = 0, 0
+            add("Hive cell count = " .. tostring(#cells), true)
+            for _, cell in ipairs(cells) do
+                local beeRef = cell:FindFirstChild("Bee")
+                local bee = nil
+                if beeRef and beeRef:IsA("ObjectValue") then
+                    local ok, value = pcall(function() return beeRef.Value end)
+                    if ok then bee = value end
+                end
+                if bee then
+                    occupied = occupied + 1
+                    add("OCCUPIED CELL: " .. pathOf(cell), true)
+                    add("  Bee -> " .. pathOf(bee) .. " <" .. bee.ClassName .. ">", true)
+                    local beequip = cell:FindFirstChild("BeequipType")
+                    if beequip and beequip:IsA("ValueBase") then
+                        add("  BeequipType = " .. tostring(beequip.Value), true)
+                    end
+                    local okDesc, descendants = pcall(function() return bee:GetDescendants() end)
+                    if okDesc then
+                        for _, item in ipairs(descendants) do
+                            if item:IsA("ValueBase") then
+                                add("  BEE DATA: " .. pathOf(item) .. " = " .. tostring(item.Value)
+                                    .. " <" .. item.ClassName .. ">", true)
+                            end
+                        end
+                    end
+                    local okCell, cellDesc = pcall(function() return cell:GetDescendants() end)
+                    if okCell then
+                        for _, item in ipairs(cellDesc) do
+                            if item:IsA("ValueBase") and item ~= beeRef then
+                                add("  CELL DATA: " .. pathOf(item) .. " = " .. tostring(item.Value)
+                                    .. " <" .. item.ClassName .. ">", true)
+                            end
+                        end
+                    end
+                end
+                listed = listed + 1
+            end
+            add("Occupied cells = " .. tostring(occupied) .. " / " .. tostring(listed), true)
+        end
+    end
+
+    section("HONEY SOURCE")
+    local coreStats = player and player:FindFirstChild("CoreStats")
+    local honeyValue = coreStats and coreStats:FindFirstChild("Honey")
+    if honeyValue and honeyValue:IsA("ValueBase") then
+        add("CoreStats.Honey = " .. tostring(honeyValue.Value)
+            .. " <" .. honeyValue.ClassName .. ">", true)
+    else
+        add("CoreStats.Honey missing", true)
+    end
+
+    section("BEETYPES MODULE STRUCTURE - NO REQUIRE")
+    local beeTypes = ReplicatedStorage:FindFirstChild("BeeTypes")
+    if beeTypes then
+        add("BeeTypes = " .. pathOf(beeTypes) .. " <" .. beeTypes.ClassName .. ">", true)
+        local function listModuleTree(parent, depth, prefix)
+            if depth > 3 then return end
+            local ok, children = pcall(function() return parent:GetChildren() end)
+            if not ok then return end
+            for _, child in ipairs(children) do
+                local line = prefix .. pathOf(child) .. " <" .. child.ClassName .. ">"
+                local val = valueOf(child)
+                if val ~= nil then line = line .. " = " .. val end
+                add(line, true)
+                if child:IsA("Folder") or child:IsA("Configuration") then
+                    listModuleTree(child, depth + 1, prefix .. "  ")
+                end
+            end
+        end
+        listModuleTree(beeTypes, 1, "")
+    else
+        add("ReplicatedStorage.BeeTypes missing", true)
+    end
+
     section("END")
     add("Diagnostic finished.", true)
 end
